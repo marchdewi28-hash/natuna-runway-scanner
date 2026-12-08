@@ -1,12 +1,70 @@
-<!DOCTYPE html>
-<html lang="id">
-<head>
-  <meta charset="UTF-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>NATUNA RUNWAY 7K</title>
-</head>
-<body>
-  <h1>NATUNA RUNWAY 7K</h1>
-  <p>Race Pack Scanner</p>
-</body>
-</html>
+
+const APPS_SCRIPT_URL = "ISI_URL_WEB_APP_ANDA_DI_SINI";
+
+let nomorRequest = 0;
+
+function prosesVerifikasi(id) {
+
+  const callbackName = "hasilScan_" + (++nomorRequest);
+  const script = document.createElement("script");
+
+  let selesai = false;
+
+  function bersihkan() {
+    if (selesai) return;
+    selesai = true;
+
+    delete window[callbackName];
+    script.remove();
+
+    clearTimeout(timeout);
+  }
+
+  window[callbackName] = function(response) {
+    bersihkan();
+
+    tampilkanHasil(response);
+
+    document.getElementById("nextBtn")
+      .classList.remove("hidden");
+
+    document.getElementById("manualID").value = "";
+
+    sedangProses = false;
+  };
+
+  const timeout = setTimeout(function() {
+    bersihkan();
+
+    tampilkanHasil({
+      sukses: false,
+      pesan: "Server tidak merespons. Periksa koneksi internet."
+    });
+
+    document.getElementById("nextBtn")
+      .classList.remove("hidden");
+
+    sedangProses = false;
+  }, 20000);
+
+  script.onerror = function() {
+    bersihkan();
+
+    tampilkanHasil({
+      sukses: false,
+      pesan: "Gagal menghubungi Google Apps Script."
+    });
+
+    document.getElementById("nextBtn")
+      .classList.remove("hidden");
+
+    sedangProses = false;
+  };
+
+  script.src =
+    APPS_SCRIPT_URL +
+    "?action=scan&id=" + encodeURIComponent(id) +
+    "&callback=" + callbackName;
+
+  document.body.appendChild(script);
+}
