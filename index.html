@@ -1,37 +1,56 @@
 
-const APPS_SCRIPT_URL = "ISI_URL_WEB_APP_ANDA_DI_SINI";
+const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbylr16uKK6U3xoIsGCtoV_pkJdLoUF1ilIZTM_UwcMsM_NIEp4KS0R4us3k308xWCvjSg/exec";
 
 let nomorRequest = 0;
 
 function prosesVerifikasi(id) {
-
   const callbackName = "hasilScan_" + (++nomorRequest);
   const script = document.createElement("script");
-
   let selesai = false;
+
+  const timeout = setTimeout(function () {
+    bersihkan();
+    tampilkanHasil({
+      sukses: false,
+      pesan: "Server tidak merespons. Periksa koneksi internet."
+    });
+    document.getElementById("nextBtn").classList.remove("hidden");
+    sedangProses = false;
+  }, 20000);
 
   function bersihkan() {
     if (selesai) return;
     selesai = true;
-
     delete window[callbackName];
     script.remove();
-
     clearTimeout(timeout);
   }
 
-  window[callbackName] = function(response) {
+  window[callbackName] = function (response) {
     bersihkan();
-
     tampilkanHasil(response);
-
-    document.getElementById("nextBtn")
-      .classList.remove("hidden");
-
+    document.getElementById("nextBtn").classList.remove("hidden");
     document.getElementById("manualID").value = "";
-
     sedangProses = false;
   };
+
+  script.onerror = function () {
+    bersihkan();
+    tampilkanHasil({
+      sukses: false,
+      pesan: "Gagal menghubungi Google Apps Script."
+    });
+    document.getElementById("nextBtn").classList.remove("hidden");
+    sedangProses = false;
+  };
+
+  script.src =
+    APPS_SCRIPT_URL +
+    "?action=scan&id=" + encodeURIComponent(id) +
+    "&callback=" + callbackName;
+
+  document.body.appendChild(script);
+};
 
   const timeout = setTimeout(function() {
     bersihkan();
