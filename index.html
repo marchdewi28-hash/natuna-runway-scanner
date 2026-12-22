@@ -1,89 +1,359 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#17365D">
+  <title>NATUNA RUNWAY 7K - Race Pack Scanner</title>
 
-const APPS_SCRIPT_URL = "https://script.google.com/macros/s/AKfycbylr16uKK6U3xoIsGCtoV_pkJdLoUF1ilIZTM_UwcMsM_NIEp4KS0R4us3k308xWCvjSg/exec";
+  <!-- Library QR scanner -->
+  <script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
 
-let nomorRequest = 0;
+  <style>
+    * { box-sizing: border-box; }
+    body {
+      font-family: Arial, sans-serif;
+      background: #f1f4f8;
+      margin: 0;
+      padding: 16px;
+      color: #1f2937;
+      text-align: center;
+    }
+    .container {
+      width: 100%;
+      max-width: 520px;
+      margin: 0 auto;
+      background: #fff;
+      padding: 22px 18px;
+      border-radius: 16px;
+      box-shadow: 0 3px 14px rgba(0,0,0,.10);
+    }
+    h2 { color: #17365D; margin: 4px 0 6px; }
+    h3 { margin-top: 8px; }
+    #reader {
+      width: 100%;
+      max-width: 440px;
+      margin: 18px auto;
+      overflow: hidden;
+      border-radius: 10px;
+    }
+    button {
+      display: inline-block;
+      background: #17365D;
+      color: #fff;
+      border: 0;
+      padding: 14px 20px;
+      border-radius: 9px;
+      font-size: 16px;
+      font-weight: bold;
+      cursor: pointer;
+      margin: 8px 4px;
+      min-height: 48px;
+      touch-action: manipulation;
+    }
+    button:disabled { opacity: .55; cursor: not-allowed; }
+    #berikutnya { background: #18794e; }
+    #hasil {
+      display: none;
+      padding: 15px;
+      border-radius: 10px;
+      margin-top: 15px;
+      text-align: left;
+      overflow-wrap: anywhere;
+    }
+    .sukses { background: #d1fae5; color: #065f46; }
+    .gagal { background: #fee2e2; color: #991b1b; }
+    .info { line-height: 1.85; font-size: 16px; }
+    .petunjuk { color: #555; font-size: 14px; line-height: 1.5; }
+    .catatan { color: #6b7280; font-size: 12px; line-height: 1.5; }
+  </style>
+</head>
 
-function prosesVerifikasi(id) {
-  const callbackName = "hasilScan_" + (++nomorRequest);
-  const script = document.createElement("script");
-  let selesai = false;
+<body>
+  <main class="container">
+    <h2>NATUNA RUNWAY 7K</h2>
+    <h3>RACE PACK SCANNER</h3>
+    <p>Arahkan kamera belakang ke QR Code peserta.</p>
 
-  const timeout = setTimeout(function () {
-    bersihkan();
-    tampilkanHasil({
-      sukses: false,
-      pesan: "Server tidak merespons. Periksa koneksi internet."
-    });
-    document.getElementById("nextBtn").classList.remove("hidden");
-    sedangProses = false;
-  }, 20000);
+    <div id="reader"></div>
+    <div id="hasil" role="status" aria-live="polite"></div>
 
-  function bersihkan() {
-    if (selesai) return;
-    selesai = true;
-    delete window[callbackName];
-    script.remove();
-    clearTimeout(timeout);
+    <button type="button" id="mulai">MULAI SCAN</button>
+    <button type="button" id="berikutnya" style="display:none">
+      SCAN PESERTA BERIKUTNYA
+    </button>
+
+    <p class="petunjuk" id="petunjuk">Scanner siap digunakan.</p>
+    <p class="catatan">
+      Gunakan Google Chrome dan izinkan akses kamera saat diminta.
+      Halaman harus dibuka melalui alamat HTTPS GitHub Pages.
+    </p>
+  </main>
+
+<script>
+"use strict";
+
+// URL Web App Google Apps Script yang sudah digunakan.
+// Jangan mengubahnya kecuali deployment Apps Script diganti.
+const WEB_APP_URL =
+  "https://script.google.com/macros/s/AKfycbxaSNuy1ZwjjN_G1vC32ddmKpSto3uiGF2RqBCCQX8erGDYiLhZYOPGlaZKUi_K5-RXUg/exec";
+
+let scanner = null;
+let kameraAktif = false;
+let sedangMemproses = false;
+let sedangMemulai = false;
+
+const tombolMulai = document.getElementById("mulai");
+const tombolBerikutnya = document.getElementById("berikutnya");
+const petunjuk = document.getElementById("petunjuk");
+const hasil = document.getElementById("hasil");
+
+function escapeHTML(value) {
+  return String(value == null ? "" : value).replace(/[&<>"']/g, function(char) {
+    return {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#39;"
+    }[char];
+  });
+}
+
+function pesanError(error) {
+  if (error == null) return "Penyebab tidak diberikan oleh browser.";
+  if (typeof error === "string") return error;
+  if (error.name || error.message) {
+    return [error.name, error.message].filter(Boolean).join(": ");
+  }
+  try {
+    const teks = JSON.stringify(error);
+    return teks && teks !== "{}" ? teks : String(error);
+  } catch (e) {
+    return String(error);
+  }
+}
+
+function tampilkanHasil(data) {
+  hasil.style.display = "block";
+  hasil.className = data && data.sukses ? "sukses" : "gagal";
+
+  const pesan = data && data.pesan ? data.pesan : "Respons server tidak dikenali.";
+  let html = "<h3>" + escapeHTML(pesan) + "</h3>";
+
+  if (data && data.id) {
+    html += '<div class="info">' +
+      "<b>ID Peserta:</b> " + escapeHTML(data.id) + "<br>" +
+      "<b>Nama:</b> " + escapeHTML(data.nama || "-") + "<br>" +
+      "<b>Kategori:</b> " + escapeHTML(data.kategori || "-") + "<br>" +
+      "<b>Ukuran Baju:</b> " + escapeHTML(data.ukuranBaju || "-") + "<br>" +
+      "<b>Status Race Pack:</b> " + escapeHTML(data.status || "-") + "<br>" +
+      "<b>Waktu Pengambilan:</b> " + escapeHTML(data.waktu || "-") +
+      "</div>";
   }
 
-  window[callbackName] = function (response) {
-    bersihkan();
-    tampilkanHasil(response);
-    document.getElementById("nextBtn").classList.remove("hidden");
-    document.getElementById("manualID").value = "";
-    sedangProses = false;
-  };
-
-  script.onerror = function () {
-    bersihkan();
-    tampilkanHasil({
-      sukses: false,
-      pesan: "Gagal menghubungi Google Apps Script."
-    });
-    document.getElementById("nextBtn").classList.remove("hidden");
-    sedangProses = false;
-  };
-
-  script.src =
-    APPS_SCRIPT_URL +
-    "?action=scan&id=" + encodeURIComponent(id) +
-    "&callback=" + callbackName;
-
-  document.body.appendChild(script);
-};
-
-  const timeout = setTimeout(function() {
-    bersihkan();
-
-    tampilkanHasil({
-      sukses: false,
-      pesan: "Server tidak merespons. Periksa koneksi internet."
-    });
-
-    document.getElementById("nextBtn")
-      .classList.remove("hidden");
-
-    sedangProses = false;
-  }, 20000);
-
-  script.onerror = function() {
-    bersihkan();
-
-    tampilkanHasil({
-      sukses: false,
-      pesan: "Gagal menghubungi Google Apps Script."
-    });
-
-    document.getElementById("nextBtn")
-      .classList.remove("hidden");
-
-    sedangProses = false;
-  };
-
-  script.src =
-    APPS_SCRIPT_URL +
-    "?action=scan&id=" + encodeURIComponent(id) +
-    "&callback=" + callbackName;
-
-  document.body.appendChild(script);
+  hasil.innerHTML = html;
 }
+
+function kirimKeServer(idPeserta) {
+  return new Promise(function(resolve, reject) {
+    if (!WEB_APP_URL || !/\/exec$/.test(WEB_APP_URL)) {
+      reject(new Error("Alamat Web App belum benar. Pastikan URL berakhiran /exec."));
+      return;
+    }
+
+    const callbackName =
+      "callbackScan_" + Date.now() + "_" + Math.floor(Math.random() * 1000000);
+    const script = document.createElement("script");
+    let selesai = false;
+
+    function bersihkan() {
+      clearTimeout(timeout);
+      script.onerror = null;
+      if (script.parentNode) script.parentNode.removeChild(script);
+      try { delete window[callbackName]; }
+      catch (e) { window[callbackName] = undefined; }
+    }
+
+    const timeout = setTimeout(function() {
+      if (selesai) return;
+      selesai = true;
+      bersihkan();
+      reject(new Error("Server tidak merespons dalam 20 detik. Periksa internet dan deployment Apps Script."));
+    }, 20000);
+
+    window[callbackName] = function(data) {
+      if (selesai) return;
+      selesai = true;
+      bersihkan();
+      resolve(data);
+    };
+
+    script.onerror = function() {
+      if (selesai) return;
+      selesai = true;
+      bersihkan();
+      reject(new Error("Gagal memuat respons Google Apps Script. Periksa akses deployment Web App."));
+    };
+
+    const pemisah = WEB_APP_URL.indexOf("?") >= 0 ? "&" : "?";
+    script.src = WEB_APP_URL + pemisah +
+      "action=scan&id=" + encodeURIComponent(idPeserta) +
+      "&callback=" + encodeURIComponent(callbackName);
+
+    document.body.appendChild(script);
+  });
+}
+
+async function hentikanKamera() {
+  if (!scanner) {
+    kameraAktif = false;
+    return;
+  }
+
+  const scannerSaatIni = scanner;
+  scanner = null;
+
+  try {
+    if (kameraAktif) await scannerSaatIni.stop();
+  } catch (error) {
+    console.warn("Penghentian kamera:", error);
+  }
+
+  kameraAktif = false;
+
+  try {
+    await scannerSaatIni.clear();
+  } catch (error) {
+    console.warn("Pembersihan scanner:", error);
+  }
+}
+
+async function prosesHasilScan(decodedText) {
+  if (sedangMemproses) return;
+  sedangMemproses = true;
+
+  petunjuk.textContent = "QR terbaca. Memeriksa data peserta...";
+  tombolBerikutnya.style.display = "none";
+
+  await hentikanKamera();
+
+  try {
+    const data = await kirimKeServer(String(decodedText).trim());
+    tampilkanHasil(data);
+  } catch (error) {
+    tampilkanHasil({
+      sukses: false,
+      pesan: "Gagal memeriksa QR: " + pesanError(error)
+    });
+  }
+
+  tombolBerikutnya.style.display = "inline-block";
+  petunjuk.textContent = "Pemeriksaan selesai. Tekan tombol untuk peserta berikutnya.";
+}
+
+async function mulaiScanner() {
+  if (sedangMemulai || sedangMemproses || kameraAktif) return;
+
+  sedangMemulai = true;
+  tombolMulai.disabled = true;
+  tombolBerikutnya.style.display = "none";
+  hasil.style.display = "none";
+  petunjuk.textContent = "Memeriksa dukungan kamera...";
+
+  try {
+    if (!window.isSecureContext) {
+      throw new Error("Halaman tidak berada pada koneksi aman HTTPS. Buka melalui alamat GitHub Pages yang diawali https://.");
+    }
+
+    if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+      throw new Error("Browser tidak menyediakan akses kamera. Buka halaman langsung di Google Chrome, bukan browser dalam aplikasi lain.");
+    }
+
+    if (!window.Html5Qrcode) {
+      throw new Error("Library QR Scanner belum termuat. Periksa koneksi internet lalu muat ulang halaman.");
+    }
+
+    // Meminta daftar kamera; pada Android biasanya tersedia kamera belakang.
+    petunjuk.textContent = "Mencari kamera perangkat...";
+    const cameras = await Html5Qrcode.getCameras();
+
+    if (!cameras || cameras.length === 0) {
+      throw new Error("Kamera tidak ditemukan. Periksa izin kamera Chrome dan pastikan kamera tidak sedang dipakai aplikasi lain.");
+    }
+
+    const kameraBelakang =
+      cameras.find(function(camera) {
+        return /back|rear|environment|belakang/i.test(camera.label || "");
+      }) || cameras[cameras.length - 1];
+
+    scanner = new Html5Qrcode("reader", {
+      verbose: false,
+      formatsToSupport: [Html5QrcodeSupportedFormats.QR_CODE]
+    });
+
+    petunjuk.textContent = "Mengaktifkan kamera belakang...";
+
+    await scanner.start(
+      kameraBelakang.id,
+      {
+        fps: 10,
+        qrbox: function(viewfinderWidth, viewfinderHeight) {
+          const sisi = Math.floor(Math.min(viewfinderWidth, viewfinderHeight) * 0.72);
+          return { width: Math.min(sisi, 280), height: Math.min(sisi, 280) };
+        },
+        aspectRatio: 1.0
+      },
+      function(decodedText) {
+        prosesHasilScan(decodedText);
+      },
+      function() {
+        // Kesalahan pembacaan per frame adalah hal normal; abaikan.
+      }
+    );
+
+    kameraAktif = true;
+    tombolMulai.style.display = "none";
+    petunjuk.textContent = "Kamera aktif. Arahkan kamera ke QR Code peserta.";
+  } catch (error) {
+    console.error("Gagal mengaktifkan kamera:", error);
+    await hentikanKamera();
+
+    tombolMulai.style.display = "inline-block";
+    tombolMulai.disabled = false;
+
+    tampilkanHasil({
+      sukses: false,
+      pesan: "Kamera gagal dibuka: " + pesanError(error)
+    });
+
+    petunjuk.textContent =
+      "Pastikan izin kamera Chrome diizinkan, koneksi HTTPS aktif, dan kamera tidak digunakan aplikasi lain.";
+  } finally {
+    sedangMemulai = false;
+  }
+}
+
+async function scanBerikutnya() {
+  if (sedangMemulai) return;
+
+  sedangMemproses = false;
+  hasil.style.display = "none";
+  tombolBerikutnya.style.display = "none";
+  document.getElementById("reader").innerHTML = "";
+  petunjuk.textContent = "Menyiapkan kamera untuk peserta berikutnya...";
+  await mulaiScanner();
+}
+
+tombolMulai.addEventListener("click", mulaiScanner);
+tombolBerikutnya.addEventListener("click", scanBerikutnya);
+
+window.addEventListener("load", function() {
+  if (!window.Html5Qrcode) {
+    petunjuk.textContent =
+      "Library scanner belum termuat. Periksa koneksi internet dan muat ulang halaman.";
+  }
+});
+</script>
+</body>
+</html>
